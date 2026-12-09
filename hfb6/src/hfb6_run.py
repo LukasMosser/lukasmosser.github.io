@@ -1,0 +1,72 @@
+"""HFB6: planar fracture growth across elastic contrasts.
+usage: hfb6_run.py fe_correction.npz out_prefix [--homogeneous]"""
+import sys, json, time, platform, os
+import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ilsa import Problem, Mesh, ILSA, build_elasticity
+from driver import run
+from sampling import Recorder
+
+fe_path, out = sys.argv[1], sys.argv[2]
+homog = "--homogeneous" in sys.argv
+H = 10.0
+E = [15e9, 25e9, 50e9]       # lower, payzone, upper
+NU = [0.18, 0.20, 0.25]
+if homog:
+    E, NU = [25e9] * 3, [0.2] * 3
+KIC, MU, SIGMA, Q = 1.2e6, 1e-3, 10e6, 2e-3
+T_END = 1200.0
+prob = Problem(E, NU, [-H / 2, H / 2], KIC, MU, SIGMA, lambda t: Q if t <= T_END else 0.0)
+
+h = 1.0
+nx, zlo, nz = 60, -70.0, 130
+mesh = Mesh(h, nx, zlo, nz)
+fe = None if homog else np.load(fe_path)
+Kmat = build_elasticity(mesh, prob, fe)
+src = np.where((mesh.I == 0) & (np.abs(mesh.Z) < h))[0]
+sim = ILSA(mesh, prob, Kmat, src, cfl=0.5)
+
+# initial radial fracture inside the payzone (homogeneous payzone moduli)
+Ep2, Kp, mup = prob.Ep_layers[1], prob.Kp, prob.mup
+R0 = 4.5
+RK = lambda t: (3 / (np.sqrt(2) * np.pi)) ** 0.4 * (Ep2 * Q * t / Kp) ** 0.4
+RM = lambda t: 0.6955 * (Ep2 * Q ** 3 * t ** 4 / mup) ** (1 / 9)
+ts = np.logspace(-3, 3, 6000)
+t0 = ts[np.searchsorted(0.5 * (RK(ts) + RM(ts)), R0)]
+sim.init_radial(R0, t0, lambda r: np.clip(1 - (r / R0) ** 2, 0, None) ** 0.55)
+print(f"init: t0={t0:.3f}s R0={R0}m (R_K={RK(t0):.2f}, R_M={RM(t0):.2f})", flush=True)
+
+rec = Recorder(sim, "HFB6")
+hist_times = [30.0 * n for n in range(1, 41)]
+run(sim, T_END, hist_times, rec.record, dt0=0.05 * t0)
+rec.save_npz(out + ".npz")
+
+meta = {
+    "code_name": "planar3d-layered-ilsa (prototype)",
+    "code_version": "0.1-dev",
+    "code_availability": "other",
+    "modeler": "No information",
+    "hardware": f"{os.cpu_count()} vCPU cloud container ({platform.processor() or platform.machine()})",
+    "wall_time_s": round(sim.stats["wall"], 1),
+    "spatial_unknowns_final": int((sim.chan | sim.tipm).sum()),
+    "mesh_size_min_m": h,
+    "mesh_size_max_m": h,
+    "time_step_count": int(sim.stats["steps"]),
+    "time_step_min_s": float(sim.stats["dt_min"]),
+    "time_step_max_s": float(sim.stats["dt_max"]),
+    "simulation_complete": bool(sim.t >= T_END - 1e-9),
+    "final_time_s": float(sim.t),
+    "model_initialization": f"Radial fracture R0={R0} m in the payzone at t0={t0:.3f} s, opening ~ (1-r^2/R0^2)^0.55 scaled to the injected volume.",
+    "domain_dimensions_m": f"fracture-plane grid x in [0, {nx*h}] (mirror symmetry about x=0), z in [{zlo}, {zlo+nz*h}]; square cells h={h} m",
+    "solver_tolerances": {"newton_rel_width_residual": 1e-9, "front_level_set_change_over_h": 1e-3},
+    "operating_system": platform.platform(),
+    "comments": ("Planar 3D ILSA (implicit level set) with universal K-M tip asymptote solved numerically; "
+                 "rectangular DD elasticity with a layering correction computed by a 3D Q1 FE model "
+                 "(x-modal decomposition, FE size 0.5 m) as (layered - homogeneous) FE operators added to "
+                 "the analytical homogeneous kernel scaled by the receiver-layer plane-strain modulus. "
+                 "Tip asymptote uses the plane-strain modulus of the layer containing the tip cell. "
+                 "Spatial unknowns = channel-cell openings + tip-cell pressures in the half domain. "
+                 + ("HOMOGENEOUS REFERENCE RUN (payzone moduli everywhere)." if homog else "")),
+}
+rec.write_json(out + ".json", meta)
+print("done", sim.stats)
