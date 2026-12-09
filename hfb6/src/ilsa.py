@@ -258,7 +258,12 @@ class ILSA:
         R, p, we, k = residual(w, pT)
         res = rnorm(R)
         res0 = res
-        lu, contraction = None, 1.0
+        key = (hash(A.tobytes()), round(dt, 12))
+        cache = getattr(self, "_lu_cache", None)
+        if cache is not None and cache[0] == key:
+            lu, cs, contraction = cache[1], cache[2], 0.0   # reuse factors from previous front iteration
+        else:
+            lu, contraction = None, 1.0
         for it in range(maxit):
             if res < tol and it > 0:
                 ok_flag = True
@@ -281,6 +286,7 @@ class ILSA:
                 J[:, Cl] -= Dm[:, Cl].toarray()
                 cs = 1.0 / np.maximum(np.max(np.abs(J), axis=0), 1e-300)  # column equilibration
                 lu = sla.lu_factor(J * cs[None, :], check_finite=False)
+                self._lu_cache = (key, lu, cs)
                 self.stats["lu"] = self.stats.get("lu", 0) + 1
             dx = sla.lu_solve(lu, -R, check_finite=False) * cs
             wC = w[Cl]
