@@ -29,6 +29,14 @@ nx, zlo, nz = int(round(60 / h)), -70.0, int(round(130 / h))
 mesh = Mesh(h, nx, zlo, nz)
 fe = None if (homog or nofe) else np.load(fe_path)
 Kmat = build_elasticity(mesh, prob, fe, symmetrize="--sym" in sys.argv)
+FE_EXTRAP = opt("--fe-extrap", None, str)   # FE table at half the FE size of fe_path
+if FE_EXTRAP:
+    # Richardson extrapolation of the FE layering correction in the FE size
+    # (first order, verified in tests/plane_strain_extrap.py):  C = 2 C(hfe/2) - C(hfe)
+    fe_fine = np.load(FE_EXTRAP)
+    assert abs(float(fe_fine["hfe"]) - 0.5 * float(fe["hfe"])) < 1e-9 and np.allclose(fe_fine["zc"], fe["zc"])
+    Kmat = 2.0 * build_elasticity(mesh, prob, fe_fine) - Kmat
+    del fe_fine
 src = np.where((mesh.I == 0) & (np.abs(mesh.Z) < h))[0]
 assert len(src) == 2
 sim = ILSA(mesh, prob, Kmat, src, cfl=opt("--cfl", 0.5))
@@ -78,7 +86,8 @@ meta = {
     "operating_system": platform.platform(),
     "comments": ("Planar 3D ILSA (implicit level set) with universal K-M tip asymptote solved numerically; "
                  "rectangular DD elasticity with a layering correction computed by a 3D Q1 FE model "
-                 f"(x-modal decomposition, FE size {h/2:g} m) as (layered - homogeneous) FE operators added to "
+                 + (f"(x-modal decomposition, FE sizes {float(fe['hfe']):g} and {float(fe['hfe'])/2:g} m, Richardson-extrapolated in the FE size) as" if FE_EXTRAP else f"(x-modal decomposition, FE size {h/2:g} m) as")
+                 + "  (layered - homogeneous) FE operators added to "
                  "the analytical homogeneous kernel scaled by the receiver-layer plane-strain modulus. "
                  "Tip asymptote uses the compliance (harmonic) average of E' along the segment from the tip-cell centre to the front. "
                  "wall_time_s excludes the one-off FE precompute of the layering correction (~10-20 min on 4 cores). "

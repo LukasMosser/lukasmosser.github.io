@@ -64,7 +64,7 @@ def analytic2d(Ep_rows):
     return Ep_rows[:, None] / (4 * np.pi) * (1 / (d + a) - 1 / (d - a))
 
 
-hfe = h / 2
+hfe = h / int(os.environ.get("HFE_R", 2))
 Tl = fe_theta0_table(LAY, hfe)
 Th = {E: fe_theta0_table([(-1e9, 1e9, E, nu)], hfe) for (_, _, E, nu) in LAY}
 Ep_rows = np.array([Ep_of(z, LAY) for z in zc])
@@ -146,5 +146,5 @@ if __name__ == "__main__":
     rel = lambda a, b: np.sqrt(np.mean((a / b - 1) ** 2)) * 100
     print(f"RMS rel err: hybrid {rel(w_hyb, w_ref):.2f}%  rowonly {rel(w_rowonly, w_ref):.2f}%  "
           f"hom BEM {rel(w_hom_bem, w_ref_h):.2f}%  layering-ratio {rel(w_hyb/w_hom_bem, w_ref/w_ref_h):.2f}%")
-    np.savez(f"runs/ref/plane_strain_h{h}_sk{HF}.npz", zc=zc, w_ref=w_ref, w_ref_h=w_ref_h, w_hyb=w_hyb,
+    np.savez(f"runs/ref/plane_strain_h{h}_sk{HF}_r{int(round(h/hfe))}.npz", zc=zc, w_ref=w_ref, w_ref_h=w_ref_h, w_hyb=w_hyb,
              w_hyb_ns=w_hyb_ns, w_rowonly=w_rowonly, w_hom_bem=w_hom_bem, asym=asym)
