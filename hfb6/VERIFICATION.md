@@ -17,11 +17,11 @@ Scripts are in `tests/`; figures are in `docs/verification/`.
 
 | # | Check | Result |
 |---|---|---|
-| V1 | Mesh convergence, layered case (h = 1.25, 1, 0.833, 0.625 m) | __V1__ |
+| V1 | Mesh convergence, layered case (h = 1.25, 1, 0.833, 0.625 m) | First-order convergence. A straight line in h fits all four levels to 0.01–0.35% at every output time. At 20 min the delivered h = 0.625 m run lies −1.7 / +2.3 / +0.7% (h_bot / h_top / L_max) from the h → 0 limit. A second route to the limit, using the extrapolated FE correction, agrees within 0.3–0.9%. **This is the dominant numerical error.** |
 | V1 | Time step (CFL 0.5 / 0.25 / 0.125) | At 20 min, dimensions change by ≤ 0.12%. During the first minute they change by up to 0.65%. The time step is a minor error source. |
 | V1 | Solver tolerances (front 1e-3 → 1e-4, Newton 1e-9 → 1e-11) | ≤ 0.14% at all snapshots. |
 | V2 | Homogeneous limit against an **independent axisymmetric solver** | See V2: errors at 20 min are 0.2–0.5% at h = 1 and ≤ 0.24% at h = 0.625, and converge with h. |
-| V3 | Layered elasticity operator against an **independent P2 finite-element solution** (plane strain) | The operator is as accurate as the homogeneous displacement-discontinuity discretisation. The finite-element correction is essential: without it the opening errors reach 18%. **Defect found and fixed:** the Betti symmetrisation created 4–7% errors next to the interfaces. |
+| V3 | Layered elasticity operator against an **independent P2 finite-element solution** (plane strain) | The operator is as accurate as the homogeneous displacement-discontinuity discretisation. The FE correction converges at first order in the FE size and is the largest single contributor to the error of the FE-size-h/2 runs; Richardson extrapolation in the FE size removes most of it. FE mesh grading, far boundary and x-period are negligible (≤ 0.08%). The finite-element correction is essential: without it the opening errors reach 18%. **Defect found and fixed:** the Betti symmetrisation created 4–7% errors next to the interfaces. |
 | V3 | Operator spectrum | Re(λ) > 0 and the symmetric part is positive definite. The asymmetry is 2.7% of the diagonal. |
 | V3 | Tip asymptote (the universal toughness–viscosity solution) | Doubling the quadrature changes it by 3.4e-4. The viscosity limit β_m holds to 10 digits. It is checked again, in the transition regime, by V2. |
 | V4 | Global energy balance | The discrete identity closes to 0.000%. The physical residual is 2.7–5.2%. It decreases with h and Δt, roughly linearly in h towards about 0.4%. |
@@ -36,7 +36,32 @@ Scripts are in `tests/`; figures are in `docs/verification/`.
 ![mesh](docs/verification/v1_mesh_dims.png)
 ![dt](docs/verification/v1_dt_dims.png)
 
-__V1_TEXT__
+The layered case was run at four cell sizes, h = 1.25, 1, 0.833 and 0.625 m, each with an FE size of h/2 (FE ratio r = 2) and the same CFL number. Two further runs, at h = 1.25 and 1 m, use the FE correction Richardson-extrapolated in the FE size (V3).
+
+![h convergence](docs/verification/v1_h_convergence.png)
+
+**The sequence is in the asymptotic range, at first order.**
+* A straight line Q = Q₀ + A·h fits the four r = 2 levels to an rms residual of 0.01–0.35% of Q at every recorded time (every 30 s).
+* First order is what the method predicts. Piecewise-constant collocation is O(h). The FE correction is O(h_fe) (V3), and h_fe is tied to h. The energy residual (V4) also falls linearly in h.
+* The three-level Celik GCI (`tests/convergence.py`) gives a median GCI of 0.9%. However, its observed orders scatter (0.5 to the cap of 4) because successive differences are only a few times larger than the jitter of the front sampling. **The four-level fit at fixed order is the more robust estimator**, and it is used below.
+
+**Two independent routes to the limit.**
+* *Route A:* the four-level linear fit of the r = 2 sequence. It removes the fracture-plane error and the FE error together.
+* *Route B:* linear extrapolation of the two runs with the extrapolated FE correction, which contain only the fracture-plane error.
+
+At 20 min the routes give:
+
+| | Route A | Route B | Difference |
+|---|---|---|---|
+| h_bot | 43.78 m | 44.05 m | 0.6% |
+| h_top | 36.18 m | 36.52 m | 0.9% |
+| L_max | 40.09 m | 39.98 m | 0.3% |
+
+Route B amplifies the front-sampling jitter fivefold, because it extrapolates from two close levels. At intermediate times it therefore scatters by up to ±3%, but it shows no systematic offset from route A.
+
+The 4-level Route A fit also predicted the h = 1 m extrapolated-correction run before it was computed. The prediction was (43.28, 37.13, 40.28) m and the run gave (43.33, 37.20, 40.26) m. This checks the split of the error into a fracture-plane part and an FE part.
+
+**Time step and tolerances** (h = 1 m) are minor error sources: CFL 0.5 → 0.25 → 0.125 changes the dimensions by ≤ 0.12% at 20 min (≤ 0.65% in the first minute). Tightening the front tolerance to 1e-4 and the Newton tolerance to 1e-11 changes them by ≤ 0.14%.
 
 ## V2 Homogeneous limit against an independent axisymmetric solver
 
@@ -115,7 +140,7 @@ Symmetrising the operator was intended to enforce Betti reciprocity. However, re
 
   The shifts have the same sign and size as the h-trend of the r = 2 mesh sequence in V1. That sequence ties the FE size to h/2, so its slow, first-order "mesh" convergence is mostly this FE error, not the fracture-plane discretisation. This is consistent with V2, where the fracture-plane discretisation alone gives 0.2–0.5%.
 
-The production run therefore uses the extrapolated correction (`--fe-extrap`).
+The extrapolated correction is available as `--fe-extrap`. It provides the second, independent route to the converged limit in V1.
 
 **Finite-element truncation.** Three other parameters of the FE model were checked and are negligible:
 
@@ -190,4 +215,41 @@ The fix: refactor the Jacobian when the factors are stale; with a fresh Jacobian
 
 ## Results and uncertainty
 
-__RESULTS__
+**Delivered file:** the h = 0.625 m run with FE size 0.3125 m (`results/hfb6_h0.625.json`). Over all recorded times it is the run closest to the converged limit: rms deviation 2.1 / 2.5 / 1.6% (h_bot / h_top / L_max), against 2.3 / 2.9 / 1.9% for the h = 1 m run with the extrapolated correction. It passes the organisers' checker (0 issues, efficiency 1) and all checks in V6.
+
+**Fracture dimensions** (m) at the output times. The columns are:
+* *file:* the value in the delivered file.
+* *limit A / B:* the h → 0 estimates from V1.
+* *disc.:* the delivered value's deviation from limit A, which is the estimated discretisation error of the file.
+* *tip E′:* the change when the tip modulus is averaged arithmetically instead of harmonically (V5); a model-form sensitivity, not an error.
+
+| t (min) | h_bot: file | limit A / B | disc. | tip E′ | h_top: file | limit A / B | disc. | tip E′ | L_max: file | limit A / B | disc. | tip E′ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.5 | 8.44 | 8.92 / 9.43 | −5.5% | −0.2% | 8.35 | 8.17 / 8.11 | +2.1% | +0.6% | 8.86 | 8.80 / 8.40 | +0.7% | −0.6% |
+| 1 | 11.76 | 12.29 / 12.11 | −4.3% | −0.3% | 10.81 | 10.52 / 10.24 | +2.8% | −0.0% | 11.74 | 11.66 / 11.62 | +0.7% | +0.0% |
+| 2 | 16.38 | 16.86 / 17.21 | −2.9% | −0.2% | 14.04 | 13.60 / 13.27 | +3.3% | −0.2% | 15.46 | 15.43 / 15.67 | +0.2% | +0.5% |
+| 3 | 19.68 | 20.05 / 20.26 | −1.8% | −0.3% | 16.47 | 15.99 / 16.14 | +3.0% | −0.5% | 18.07 | 17.96 / 17.42 | +0.6% | +0.6% |
+| 5 | 24.59 | 25.01 / 25.09 | −1.7% | −0.4% | 20.19 | 19.71 / 19.68 | +2.5% | −0.1% | 22.08 | 21.94 / 21.44 | +0.6% | +0.2% |
+| 7.5 | 29.12 | 29.68 / 28.30 | −1.9% | −0.2% | 23.96 | 23.42 / 23.14 | +2.3% | +0.1% | 25.96 | 25.06 / 26.05 | +3.6% | +0.3% |
+| 10 | 32.84 | 33.41 / 33.68 | −1.7% | −0.2% | 27.12 | 26.46 / 27.10 | +2.5% | −0.0% | 29.54 | 28.90 / 27.97 | +2.2% | +1.1% |
+| 15 | 38.56 | 38.88 / 39.42 | −0.8% | −0.9% | 32.40 | 31.61 / 31.63 | +2.5% | −0.0% | 35.41 | 35.08 / 35.11 | +1.0% | +1.0% |
+| 20 | 43.04 | 43.78 / 44.05 | −1.7% | −0.3% | 37.00 | 36.18 / 36.52 | +2.3% | +0.0% | 40.36 | 40.09 / 39.98 | +0.7% | +0.9% |
+
+**Observation points at 20 min.** The file value is followed by the route-A limit:
+
+| Point | Opening | Net pressure |
+|---|---|---|
+| P01 | 0.715 → 0.708 mm | 0.237 → 0.242 MPa |
+| P02–P08 | within 0.3–3.0% of the limit (largest at P03 and P07, nearest the fronts) | within 1.1–1.6% of the limit |
+
+P01 is the injection point, where the pressure is log-singular and depends on the regularisation (V2).
+
+**Uncertainty statement.**
+* From 2 min onwards, the delivered dimensions are within 3.6% of the converged solution of this model; at 20 min, within 2.5%.
+* The bias is systematic and known. The file underestimates downward growth into the compliant layer and overestimates upward growth into the stiff layer, by 1–3.5%. In other words, the file is slightly less asymmetric than the converged solution.
+* The converged dimensions themselves are known to about ±1% (routes A and B).
+* The 30 s snapshot carries an additional initialisation uncertainty of 1–2.5% (V5).
+* The main model-form choice, the tip modulus near an interface, contributes ≤ 1.1%.
+* Everything else (time step, tolerances, FE truncation, operator asymmetry) is below 0.2%.
+
+**Possible improvement.** An h = 0.625 m run with the extrapolated correction would need an FE table at h_fe = 0.156 m (about 6 h on 4 cores). From the V1 error split, it would reduce the discretisation error of the file by a quarter (h_top) to a half (h_bot, L_max). It was not run; route A already quantifies the remaining error.

@@ -86,11 +86,11 @@ meta = {
     "operating_system": platform.platform(),
     "comments": ("Planar 3D ILSA (implicit level set) with universal K-M tip asymptote solved numerically; "
                  "rectangular DD elasticity with a layering correction computed by a 3D Q1 FE model "
-                 + (f"(x-modal decomposition, FE sizes {float(fe['hfe']):g} and {float(fe['hfe'])/2:g} m, Richardson-extrapolated in the FE size) as" if FE_EXTRAP else f"(x-modal decomposition, FE size {h/2:g} m) as")
-                 + "  (layered - homogeneous) FE operators added to "
+                 + (f"(x-modal decomposition, FE sizes {float(fe['hfe']):g} and {float(fe['hfe'])/2:g} m, Richardson-extrapolated in the FE size) as" if FE_EXTRAP else f"(x-modal decomposition, FE size {float(fe['hfe']) if fe is not None else h / 2:g} m) as")
+                 + " (layered - homogeneous) FE operators added to "
                  "the analytical homogeneous kernel scaled by the receiver-layer plane-strain modulus. "
                  "Tip asymptote uses the compliance (harmonic) average of E' along the segment from the tip-cell centre to the front. "
-                 "wall_time_s excludes the one-off FE precompute of the layering correction (~10-20 min on 4 cores). "
+                 "wall_time_s excludes the one-off FE precompute of the layering correction (4 cores: about 10 min at h = 1 m, 1 h at h = 0.625 m). "
                  "Spatial unknowns = channel-cell openings + tip-cell pressures in the half domain. "
                  + ("HOMOGENEOUS REFERENCE RUN (payzone moduli everywhere)." if homog else "")
                  + ("SENSITIVITY RUN WITHOUT FE LAYERING CORRECTION." if nofe else "")

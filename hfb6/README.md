@@ -20,7 +20,13 @@ pypardiso/SuperLU and contourpy are used, as supporting libraries.
 | Time stepping | Δt = 0.5 h / V_max, growth ≤ 1.5×, landing exactly on output times. Steps with failed convergence are halved | `src/driver.py` |
 | Output | Front = zero contour of the level set. Openings in near-tip cells come from the asymptote, interior openings from bilinear interpolation. JSON in the ARMA format | `src/sampling.py` |
 
-## Validation so far
+## Result and verification
+
+The submitted result is `results/hfb6_h0.625.json` (h = 0.625 m, FE size 0.3125 m). It passes the organisers' checker. The full verification is in **[VERIFICATION.md](VERIFICATION.md)**: an independent axisymmetric reference, an independent finite-element check of the layered operator, mesh, time-step and tolerance convergence, an energy audit, model-form sensitivities and output-consistency checks.
+
+Converged fracture dimensions at 20 min (h → 0 limit) are h_bot ≈ 43.8 m, h_top ≈ 36.2 m and L_max ≈ 40.1 m, each to about ±1%. The submitted file is within −1.7 / +2.3 / +0.7% of these values.
+
+## Early validation (prototype stage)
 
 * **Kernel.** Sneddon penny crack: correct sign and scale (staircase error only).
 * **Modal FE.** Identical to a direct 3D FE solve on the same mesh. Far-field kernel within 0.2% of analytical at h_fe = h/4.
@@ -34,7 +40,18 @@ pypardiso/SuperLU and contourpy are used, as supporting libraries.
 
 ```bash
 python src/tip.py                                    # build tip table
-python src/run_fe25d.py 0.5 runs/fe25_hfb6_hfe0.5.npz  # FE layering correction (~10 min, 4 cores)
+python src/run_fe25d.py 0.5 runs/fe25_hfb6_hfe0.5.npz  # FE layering correction, h = 1 m (~10 min, 4 cores)
 python src/hfb6_run.py runs/fe25_hfb6_hfe0.5.npz runs/hfb6_h1   # HFB6 at h = 1 m
 python tests/run_checker.py runs/hfb6_h1.json runs/check_h1    # ARMA checker notebook
+
+# submitted run: h = 0.625 m, FE size 0.3125 m (FE ~1 h, run ~35 min, ~6 GB)
+python src/run_fe25d.py 0.3125 runs/fe25_hfb6_h0.625.npz -70 60 193 400 0.625
+python src/hfb6_run.py runs/fe25_hfb6_h0.625.npz runs/v/L_h0.625 --h 0.625 --energy
+
+# extrapolated FE correction (second FE table at half the FE size)
+python src/run_fe25d.py 0.25 runs/fe25_hfb6_h1_r4.npz
+python src/hfb6_run.py runs/fe25_hfb6_hfe0.5.npz runs/v/L_h1_ext --fe-extrap runs/fe25_hfb6_h1_r4.npz
+
+python tests/convergence.py runs/v/L_h0.625.npz:0.625 runs/v/L_h0.833.npz:0.8333 runs/v/L_h1.npz:1
+python tests/verification_figures.py runs/v docs/verification
 ```
