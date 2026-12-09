@@ -112,7 +112,7 @@ def build_elasticity(mesh, prob, fe=None, verbose=True, symmetrize=False):
             homs.append(fe[name])
         nrec = Tl.shape[1]
         layer_row = prob.layer(mesh.Z)
-    blk = 2000
+    blk = 500
     for r0 in range(0, N, blk):
         r = slice(r0, min(N, r0 + blk))
         dxm = mesh.X[r, None] - mesh.X[None, :]
