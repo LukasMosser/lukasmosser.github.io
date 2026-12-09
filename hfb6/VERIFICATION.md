@@ -1,0 +1,162 @@
+# HFB6 verification report
+
+This report lists the checks applied to the HFB6 simulator and what they found. HFB6 has no reference solution. Confidence therefore has to come from six sources:
+
+1. **Independent solutions** for every ingredient that has one.
+2. **Convergence studies** in every discretisation parameter.
+3. **Conservation and consistency checks** on the discrete system.
+4. **Sensitivity runs** for every modelling choice that the benchmark does not fix.
+5. **Checks of the delivered file**, beyond the organisers' format checker.
+6. **An audit of the robustness of the solver.**
+
+Two defects were found and fixed during this process: the operator symmetrisation (V3) and the Newton line-search fallback (V7). Every layered result reported here was regenerated afterwards.
+
+Scripts are in `tests/`; figures are in `docs/verification/`.
+
+## Summary
+
+| # | Check | Result |
+|---|---|---|
+| V1 | Mesh convergence, layered case (h = 1.25, 1, 0.833, 0.625 m) | __V1__ |
+| V1 | Time step (CFL 0.5 / 0.25 / 0.125) | At 20 min, dimensions change by ≤ 0.12%. During the first minute they change by up to 0.65%. The time step is a minor error source. |
+| V1 | Solver tolerances (front 1e-3 → 1e-4, Newton 1e-9 → 1e-11) | ≤ 0.14% at all snapshots. |
+| V2 | Homogeneous limit against an **independent axisymmetric solver** | See V2: errors at h = 1 are 0.2–0.5% at 20 min and converge with h. |
+| V3 | Layered elasticity operator against an **independent P2 finite-element solution** (plane strain) | The operator is as accurate as the homogeneous displacement-discontinuity discretisation. The finite-element correction is essential: without it the opening errors reach 18%. **Defect found and fixed:** the Betti symmetrisation created 4–7% errors next to the interfaces. |
+| V3 | Operator spectrum | Re(λ) > 0 and the symmetric part is positive definite. The asymmetry is 2.7% of the diagonal. |
+| V3 | Tip asymptote (the universal toughness–viscosity solution) | Doubling the quadrature changes it by 3.4e-4. The viscosity limit β_m holds to 10 digits. It is checked again, in the transition regime, by V2. |
+| V4 | Global energy balance | The discrete identity closes to 0.000%. The physical residual is 3.1–5.1% and decreases with h and Δt. |
+| V5 | Model-form sensitivity: E′ used in the tip asymptote near an interface | Harmonic versus arithmetic averaging changes the final dimensions by ≤ 0.9%. A sharp switch at the interface is ill-posed: the time step collapses. |
+| V5 | Initialisation (R₀ = 3.5 / 4.5 / 6 m) | 2.6% at 30 s; the effect has decayed below 0.15% by 20 min. |
+| V6 | Organisers' checker plus 7 additional internal-consistency checks per snapshot | All pass. |
+| V6 | Reproducibility | Bit-identical when re-run. |
+| V7 | Newton robustness | **Defect found and fixed.** Fewer than 1 rejected step per 30 steps after the fix, against up to 1 in 3 before it. |
+
+## V1 Discretisation convergence
+
+![mesh](docs/verification/v1_mesh_dims.png)
+![dt](docs/verification/v1_dt_dims.png)
+
+__V1_TEXT__
+
+## V2 Homogeneous limit against an independent axisymmetric solver
+
+`tests/radial_reference.py` shares no code with the planar solver. Its formulation:
+
+* Pressure-form elasticity from Sneddon's integrals, evaluated in closed form for piecewise-linear pressure.
+* Cumulative finite volumes on faces that move with the radius.
+* LEFM propagation, K_I = K_Ic, **without a tip asymptote**.
+* A mesh graded towards the tip; the tip cell is 6e-5 R wide at N = 200.
+* Variable-step BDF2 in time.
+
+The reference is converged to about 1e-5 in its mesh (N = 100 → 800) and time step (Δt/t = 0.02 → 0.005). The start-up time (t₀ = 0.005 to 0.5 s) makes no difference by 30 s. Its maps reproduce Sneddon's closed forms to machine precision.
+
+The comparison uses the HFB6 injection rate, fluid and toughness with E = 25 GPa and ν = 0.2 everywhere. At 20 min the dimensionless toughness is K_m ≈ 2.4, the transition regime. This exercises every part of the planar code except the layering.
+
+| h | radius, max all t / after 2 min | opening at source | net pressure at r = 10 m | at 20 min: R, w₀, p |
+|---|---|---|---|---|
+| 1.25 m | 1.88 / 0.79 % | 0.91 / 0.72 % | 4.7 / 3.0 % | −0.45, +0.35, +0.84 % |
+| 1 m | 0.57 / 0.55 % | 0.72 / 0.40 % | 3.0 / 2.1 % | +0.21, +0.18, +0.51 % |
+| 0.833 m | 0.73 / 0.41 % | 0.52 / 0.29 % | 4.4 / 1.4 % | +0.18, +0.08, +0.32 % |
+
+![radial](docs/verification/v2_radial.png)
+
+The radius error is at the ±0.3% level set by sampling the front from the level set. The opening and pressure errors decrease monotonically with h. The largest pressure errors occur at r = 10 m just after the front passes that point (around 1 min), where the net pressure varies steeply.
+
+**Note for code comparison.** For a point source, the pressure at the injection point is logarithmically singular. A code's reported P01 pressure therefore depends on how it regularises the source; here P01 is the average over the source cells. The variation is of order (μ′Q / 2πw³)·Δln r, about 0.01 MPa on a net pressure of about 0.25 MPa. Differences of a few percent in P01 pressure between codes are expected even when every code is converged.
+
+## V3 Layered elasticity operator
+
+Layered elastic Green's functions have no closed form, so the operator is a hybrid. Each row has two parts:
+
+* the analytical rectangular-dislocation kernel, scaled by the receiver layer's plane-strain modulus E′;
+* a correction, T_layered − T_homogeneous(receiver layer), from a 3D Q1 finite-element model. The model is diagonalised in x by cosine and sine modes.
+
+`tests/plane_strain_check.py` tests this construction on its x-invariant mode (plane strain). The crack spans z ∈ [−12, 15] m, across both interfaces, under uniform pressure. The reference is an independent P2 finite-element solution (scikit-fem) on a 2 km domain. Halving its mesh changes it by ≤ 0.6%.
+
+![plane strain](docs/verification/v3_plane_strain_h1.0.png)
+
+The opening errors are given in %, at interior cells.
+
+| Operator | h = 1 m | h = 0.5 m |
+|---|---|---|
+| Homogeneous displacement-discontinuity baseline (same crack, E′ of the payzone) | 2.0–3.5 | 1.0–1.6 |
+| **Hybrid, one-sided (used)** | 2.1–3.5, interface cells 2.4–2.9 | 1.2–1.6 |
+| Hybrid, Betti-symmetrised (dropped) | interface cells 5.6 / 0.7 / 6.8 / 0.3 | 4.3 / −0.4 / 5.8 / −0.8 |
+| No finite-element correction | up to 18 | up to 14 |
+
+The one-sided hybrid is exactly as accurate as the homogeneous discretisation. Its error is the ordinary O(h) error of piecewise-constant collocation. It converges, and in the dynamic problem the tip asymptote removes most of it (V2).
+
+Symmetrising the operator was intended to enforce Betti reciprocity. However, reciprocity holds for Galerkin operators, not for centre-point collocation across a modulus jump. Symmetrising creates alternating errors in the two cell rows next to each interface, and those errors do not shrink with h. It was removed. In the dynamic problem it had changed the final dimensions by ≤ 0.9% (V5).
+
+**Finite-element resolution.** The correction is computed with elements of size h/2. In a 3D static test (a penny crack of radius 12 m at h = 1), halving the element size to h/4 changes:
+
+| Location | Change |
+|---|---|
+| The two cell rows next to the stiff interface | +1.0% |
+| Elsewhere | 0.1–0.5% |
+| Volume | 0.36% |
+
+The dynamic effect: __FE4__
+
+## V4 Energy balance
+
+`src/energy.py` accumulates every term of the net-pressure energy identity at each step:
+
+  ∫ p_inj Q dt = ΔU_el + ∫D dt + Σ_L G_c,L ΔA_L + residual,
+
+where G_c,L = K_Ic² / E′_L takes a different value in each layer, and ΔA_L is the area gained in layer L, from clipping the front polygon by layer.
+
+![energy](docs/verification/v4_energy.png)
+
+* **The discrete identity holds exactly** (0.000%): W − ΔU − D − N_Δt − W_tip − W_asym = 0. Here:
+  * N_Δt = ½ΔwᵀKΔw is the dissipation of the implicit time step;
+  * W_tip is the work done in the tip cells;
+  * W_asym is the work of the non-symmetric part of the operator.
+
+  So the flux, the source, the elasticity and the time stepping are mutually consistent. W_asym is 0.02% of the input, so the collocation operator is conservative in practice.
+* **Physical residual** W − ΔU − D − Γ: this is energy the grid does not resolve, namely viscous dissipation in the sub-grid tip region (carried implicitly by the asymptote) and time-discretisation error.
+
+| Layered h | Residual | Homogeneous h | Residual |
+|---|---|---|---|
+| 1.25 m | 5.1% | 1.25 m | 4.5% |
+| 1 m | 4.2% | 1 m | 3.6% |
+| 0.833 m | 3.5% | 0.833 m | 3.1% |
+| 1 m, CFL 0.25 | 3.5% | | |
+
+  It decreases with h and Δt, as expected. At late times the partition is about 31% elastic, 39% fracture energy and 26% viscous. This is consistent with K_m ≈ 2.4, the toughness–viscosity transition.
+
+## V5 Model-form and numerical sensitivities
+
+![sensitivity](docs/verification/v5_sensitivity.png)
+
+* **Tip asymptote at an interface.** The universal asymptote assumes a homogeneous medium. Near an interface the code uses the compliance-weighted (harmonic) mean of E′ along the segment from the cell to the front.
+  * Using the stiffness-weighted (arithmetic) mean changes the final dimensions by ≤ 0.9% (≤ 1.1% at any snapshot).
+  * Using the E′ of the tip cell, or of the front point, makes the inversion of the front position ill-posed. The front flips between layers and Δt collapses at t ≈ 80 s, when the front reaches the stiff interface. The averaging is a necessary regularisation, not merely a choice.
+  * This is a modelling assumption. Every planar code with a tip asymptote has to make some version of it, and it is the main model-form uncertainty specific to HFB6.
+* **Initialisation.** The radial K–M solution starts at R₀ = 4.5 m. Starting at R₀ = 3.5 m changes h_bot by 2.6% at 30 s, but by ≤ 0.12% at 20 min. __R6__
+* **The finite-element correction is essential.** Without it, h_bot changes by −12%, h_top by +14% and L by +6%. A row-scaled homogeneous kernel is not an acceptable approximation for this contrast.
+
+## V6 Delivered file
+
+* The organisers' checker (`tests/run_checker.py`) reports 0 issues and an injection efficiency of 1.
+* `tests/output_consistency.py` checks each of the 9 snapshots for:
+  * history values equal to the grid values at every observation point;
+  * a valid front polygon, symmetric in x;
+  * dimensions equal to the polygon extents;
+  * each front contained in the next, so no recession;
+  * a gridded volume within 2.4% of the reported volume (0.1% at 20 min; the 2 m output grid is coarse early on);
+  * positive opening and finite pressure inside the front, null outside;
+  * V = Q t to round-off.
+
+  All pass.
+* **Reproducibility:** a repeated run gives bit-identical output.
+
+## V7 Solver robustness
+
+The Newton backtracking accepted the last trial step even when no halving reduced the residual. With reused (chord) factors this occasionally diverged to 1e28. Each such step was retried at Δt/2, so no wrong step was ever accepted, but about a third of the layered steps were rejected. That made the result depend on the rejection history at the 0.3–0.5% level.
+
+The fix: refactor the Jacobian when the factors are stale; with a fresh Jacobian, allow only a bounded non-monotone step, and otherwise declare failure. Newton failures in the h = 1.25 run fell from 37 to 1. The radial toughness and viscosity regression tests are unchanged.
+
+## Results and uncertainty
+
+__RESULTS__
