@@ -18,7 +18,7 @@ This is a one-page description of the code used for the HFB6 submission.
 * **Homogeneous part.** Piecewise-constant rectangular displacement discontinuities with centre-point collocation.
 * **Layered correction, mesh.** 3D trilinear-hexahedral finite elements on the half space y ≥ 0 (by symmetry), with element size h/2. The mesh is graded to 1 km in y and z. The fracture plane carries a prescribed normal displacement and zero shear traction.
 * **Layered correction, solution.** The layers are invariant in x and the mesh is uniform in x, so the discrete operator is block-diagonalised exactly by discrete cosine/sine transforms in x. One sparse 2D (y, z) factorisation per mode gives the full translation-invariant influence table.
-* **Symmetry.** The assembled operator is symmetrised to enforce Betti reciprocity.
+* **No symmetrization.** The operator is used as assembled, row by row for each receiver. A collocation operator across a modulus jump is not symmetric, and enforcing Betti symmetry was found to cause 4–6% errors next to the interfaces (verified against an independent finite-element solution).
 * **Tip region.** Tip and ribbon cells follow the implicit level set algorithm (ILSA; Peirce and Detournay 2008).
   * The tip asymptote is the universal toughness–viscosity solution for a steadily moving semi-infinite crack (Garagash, Detournay and Adachi 2011). It is computed in-house from its non-singular integral equation and tabulated.
   * Tip-cell volumes are exact area integrals of the asymptote over the partially filled cell.

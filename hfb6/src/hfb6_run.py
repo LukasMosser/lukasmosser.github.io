@@ -9,6 +9,11 @@ from sampling import Recorder
 
 fe_path, out = sys.argv[1], sys.argv[2]
 homog = "--homogeneous" in sys.argv
+nofe = "--nofe" in sys.argv          # layered moduli, but no FE layering correction
+
+
+def opt(name, default, cast=float):
+    return cast(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else default
 H = 10.0
 E = [15e9, 25e9, 50e9]       # lower, payzone, upper
 NU = [0.18, 0.20, 0.25]
@@ -22,15 +27,22 @@ prob = Problem(E, NU, [-H / 2, H / 2], KIC, MU, SIGMA, lambda t: Q if t <= T_END
 h = float(sys.argv[sys.argv.index("--h") + 1]) if "--h" in sys.argv else 1.0
 nx, zlo, nz = int(round(60 / h)), -70.0, int(round(130 / h))
 mesh = Mesh(h, nx, zlo, nz)
-fe = None if homog else np.load(fe_path)
-Kmat = build_elasticity(mesh, prob, fe)
+fe = None if (homog or nofe) else np.load(fe_path)
+Kmat = build_elasticity(mesh, prob, fe, symmetrize="--sym" in sys.argv)
 src = np.where((mesh.I == 0) & (np.abs(mesh.Z) < h))[0]
 assert len(src) == 2
-sim = ILSA(mesh, prob, Kmat, src, cfl=0.5)
+sim = ILSA(mesh, prob, Kmat, src, cfl=opt("--cfl", 0.5))
+sim.tol_front = opt("--ftol", 1e-3)
+sim.newton_tol = opt("--ntol", 1e-9)
+sim.ep_mode = opt("--epmode", "segment", str)
+if "--energy" in sys.argv:
+    from energy import EnergyAudit
+    audit = EnergyAudit(prob)
+    sim.energy_cb = audit
 
 # initial radial fracture inside the payzone (homogeneous payzone moduli)
 Ep2, Kp, mup = prob.Ep_layers[1], prob.Kp, prob.mup
-R0 = 4.5 if h <= 1.0 else 3.6 * h
+R0 = opt("--R0", 4.5 if h <= 1.0 else 3.6 * h)
 RK = lambda t: (3 / (np.sqrt(2) * np.pi)) ** 0.4 * (Ep2 * Q * t / Kp) ** 0.4
 RM = lambda t: 0.6955 * (Ep2 * Q ** 3 * t ** 4 / mup) ** (1 / 9)
 ts = np.logspace(-3, 3, 6000)
@@ -42,6 +54,8 @@ rec = Recorder(sim, "HFB6")
 hist_times = [30.0 * n for n in range(1, 41) if 30.0 * n <= T_STOP]
 run(sim, T_STOP, hist_times, rec.record, dt0=0.05 * t0)
 rec.save_npz(out + ".npz")
+if "--energy" in sys.argv:
+    audit.save(out + "_energy.npz")
 
 meta = {
     "code_name": "planar3d-layered-ilsa (prototype)",
@@ -60,7 +74,7 @@ meta = {
     "final_time_s": float(sim.t),
     "model_initialization": f"Radial fracture R0={R0} m in the payzone at t0={t0:.3f} s, opening ~ (1-r^2/R0^2)^0.55 scaled to the injected volume.",
     "domain_dimensions_m": f"fracture-plane grid x in [0, {nx*h}] (mirror symmetry about x=0), z in [{zlo}, {zlo+nz*h}]; square cells h={h} m",
-    "solver_tolerances": {"newton_rel_width_residual": 1e-9, "front_level_set_change_over_h": 1e-3},
+    "solver_tolerances": {"newton_rel_width_residual": sim.newton_tol, "front_level_set_change_over_h": sim.tol_front, "cfl": sim.cfl},
     "operating_system": platform.platform(),
     "comments": ("Planar 3D ILSA (implicit level set) with universal K-M tip asymptote solved numerically; "
                  "rectangular DD elasticity with a layering correction computed by a 3D Q1 FE model "
@@ -69,7 +83,10 @@ meta = {
                  "Tip asymptote uses the compliance (harmonic) average of E' along the segment from the tip-cell centre to the front. "
                  "wall_time_s excludes the one-off FE precompute of the layering correction (~10-20 min on 4 cores). "
                  "Spatial unknowns = channel-cell openings + tip-cell pressures in the half domain. "
-                 + ("HOMOGENEOUS REFERENCE RUN (payzone moduli everywhere)." if homog else "")),
+                 + ("HOMOGENEOUS REFERENCE RUN (payzone moduli everywhere)." if homog else "")
+                 + ("SENSITIVITY RUN WITHOUT FE LAYERING CORRECTION." if nofe else "")
+                 + (f" ep_mode={sim.ep_mode}." if sim.ep_mode != "segment" else "")
+                 + (" SYMMETRIZED OPERATOR (superseded)." if "--sym" in sys.argv else "")),
 }
 rec.write_json(out + ".json", meta)
 print("done", sim.stats)

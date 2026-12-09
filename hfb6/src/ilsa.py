@@ -75,7 +75,7 @@ class Mesh:
         return v.reshape(self.nx, self.nz)
 
 
-def build_elasticity(mesh, prob, fe=None, verbose=True):
+def build_elasticity(mesh, prob, fe=None, verbose=True, symmetrize=False):
     """Dense elasticity matrix (Pa per m of opening) on all mesh cells, folded
     about x = 0.  Rows scaled by the receiver's E'; optional FE layering
     correction from fe (dict from run_fe25d)."""
@@ -126,9 +126,13 @@ def build_elasticity(mesh, prob, fe=None, verbose=True):
                     val[ok] = D[sidx[ok], ixs[rows][ok], kidx[ok]]
                     C[rows] += val
             Kmat[r] += C
-    if fe is not None:
-        # Betti reciprocity: the exact operator is symmetric for equal cell areas;
-        # average the two one-sided (row-scaled) approximations.
+    if fe is not None and symmetrize:
+        # NOT used: reciprocity holds for Galerkin, not for centre collocation across
+        # a modulus jump.  The plane-strain check against an independent P2 FE
+        # solution (tests/plane_strain_check.py) shows that symmetrizing creates
+        # 4-6% errors in the cells adjacent to an interface that do not vanish with
+        # refinement, whereas the one-sided (receiver-row) operator is as accurate
+        # as the homogeneous constant-DD discretization.
         Kmat += Kmat.T
         Kmat *= 0.5
     if verbose:
@@ -147,6 +151,10 @@ class ILSA:
         self.stats = dict(steps=0, dt_min=np.inf, dt_max=0.0, newton=0, front_it=0,
                           rejected=0)
         self.t = 0.0
+        self.tol_front = 1e-3      # front fixed-point tolerance (fraction of h)
+        self.newton_tol = 1e-9     # EHD Newton tolerance (relative width residual)
+        self.ep_mode = "segment"   # E' used in the tip asymptote: segment | cell | front
+        self.energy_cb = None      # optional per-step callback(sim, dt) for diagnostics
 
     # ------------------------------------------------------------ geometry
     def gradient(self, phi):
@@ -207,8 +215,9 @@ class ILSA:
         return np.maximum(out / h ** 2, 0.0)
 
     # --------------------------------------------------------- EHD solve
-    def solve_ehd(self, w_old, w_guess, chan, tipm, wtip, dt, Qcell, tol=1e-9, maxit=60):
+    def solve_ehd(self, w_old, w_guess, chan, tipm, wtip, dt, Qcell, tol=None, maxit=60):
         """Newton solve for channel widths and tip pressures."""
+        tol = self.newton_tol if tol is None else tol
         m = self.m
         h = m.h
         A = np.where(chan | tipm)[0]
@@ -365,10 +374,11 @@ class ILSA:
         ts = np.linspace(0, t, n)
         return np.trapezoid([self.p.Q_of_t(x) for x in ts], ts)
 
-    def step(self, dt, phi_guess=None, max_front=40, tol_front=1e-3):
+    def step(self, dt, phi_guess=None, max_front=40, tol_front=None):
         m = self.m
         h = m.h
         t1 = self.t + dt
+        tol_front = self.tol_front if tol_front is None else tol_front
         Qtot = self.injected(t1) - self.injected(self.t)
         Qcell = np.zeros(m.N)
         Qcell[self.src_cells] = 0.5 * Qtot / dt / len(self.src_cells)  # half model
@@ -387,8 +397,7 @@ class ILSA:
             # ribbon inversion
             s_old = -self.phi[rb]
             zr, nzr = m.Z[rb], gz[rb]
-            s_new = self.invert_ribbon(w_new[rb], s_old, dt,
-                                       lambda sv: self.p.Ep_segment(zr, zr + sv * nzr))
+            s_new = self.invert_ribbon(w_new[rb], s_old, dt, self._ep_ribbon(zr, nzr))
             phi_new = signed_distance_from(m.grid(rb), m.grid(self._scatter(rb, -s_new)),
                                            m.grid(ch), h).ravel()
             dphi = np.max(np.abs(phi_new - phi)[tp | rb]) / h if (tp | rb).any() else 0
@@ -426,6 +435,8 @@ class ILSA:
         st["steps"] += 1
         st["dt_min"] = min(st["dt_min"], dt)
         st["dt_max"] = max(st["dt_max"], dt)
+        if self.energy_cb is not None:
+            self.energy_cb(self, dt)
         return True, hist
 
     def Ep_front(self, phi, gz, mask):
@@ -433,7 +444,18 @@ class ILSA:
         (layer containing the tip), for cells in mask."""
         zc = self.m.Z[mask]
         zf = zc - phi[mask] * gz[mask]
+        if self.ep_mode == "cell":
+            return self.p.Ep(zc)
+        if self.ep_mode == "front":
+            return self.p.Ep(zf)
         return self.p.Ep_segment(zc, zf)
+
+    def _ep_ribbon(self, zr, nzr):
+        if self.ep_mode == "cell":
+            return lambda sv: self.p.Ep(zr)
+        if self.ep_mode == "front":
+            return lambda sv: self.p.Ep(zr + sv * nzr)
+        return lambda sv: self.p.Ep_segment(zr, zr + sv * nzr)
 
     STATE_KEYS = ("phi", "w", "t", "V", "p_fluid", "chan", "tipm", "rib", "Vtip")
 
