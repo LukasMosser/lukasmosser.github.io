@@ -160,4 +160,33 @@ class Recorder:
                                         "values": [[t, float(a), float(b), float(c)] for t, a, b, c in self.dims]},
             },
         }
+        enforce_front_consistency(out)
         json.dump(out, open(path, "w"), allow_nan=False)
+
+
+def enforce_front_consistency(out, tol=1e-6):
+    """Grid points not strictly inside the reported front polygon (or within tol of
+    it) get zero opening, and pressure null outside.  The sampled level set and the
+    contoured polygon can disagree by round-off for points lying on the front."""
+    from matplotlib.path import Path
+    pts = out["spatial_fields"]["points"]
+    xy = np.array([[q["x_m"], q["z_m"]] for q in pts])
+    nfix = 0
+    for k, f in enumerate(out["fracture_fronts"]):
+        poly = np.array(f["front_xz_m"])
+        path = Path(poly)
+        inside = path.contains_points(xy, radius=-tol) & path.contains_points(xy, radius=tol)
+        for n, q in enumerate(pts):
+            v = q["values"][k]
+            assert abs(v[0] - f["time_s"]) < 1e-9
+            if not inside[n] and (v[1] != 0.0 or v[2] is not None):
+                nfix += v[1] != 0.0
+                v[1], v[2] = 0.0, None
+    return nfix
+
+
+if __name__ == "__main__":       # re-apply to an existing result file
+    import sys
+    d = json.load(open(sys.argv[1]))
+    print("points fixed:", enforce_front_consistency(d))
+    json.dump(d, open(sys.argv[1], "w"), allow_nan=False)

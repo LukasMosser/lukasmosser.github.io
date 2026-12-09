@@ -12,11 +12,11 @@ for c in nb["cells"]:
         s = "".join(c["source"])
         if 'BENCHMARK = "HFB1a"' in s:
             c["source"] = s.replace('BENCHMARK = "HFB1a"', 'BENCHMARK = "HFB6"')
-tmp = f"{outdir}/checker_in.ipynb"
+tmp = f"{REPO}/notebooks/_checker_in.ipynb"
 json.dump(nb, open(tmp, "w"))
 subprocess.run(["/home/user/venv/bin/jupyter", "nbconvert", "--to", "notebook", "--execute",
-                "--ExecutePreprocessor.timeout=600", f"--ExecutePreprocessor.cwd={REPO}",
-                "--output", "checker_out.ipynb", tmp], check=True)
+                "--ExecutePreprocessor.timeout=600",
+                "--output-dir", os.path.abspath(outdir), "--output", "checker_out.ipynb", tmp], check=True)
 out = json.load(open(f"{outdir}/checker_out.ipynb"))
 k = 0
 with open(f"{outdir}/checker_log.txt", "w") as log:
