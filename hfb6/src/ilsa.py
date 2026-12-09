@@ -279,7 +279,8 @@ class ILSA:
                 break
             # Jacobian (sparse lubrication Laplacian times dense elasticity);
             # chord iterations reuse the LU factors while convergence is fast
-            if lu is None or contraction > 0.25:
+            fresh = lu is None or contraction > 0.25
+            if fresh:
                 Ls = sp.coo_matrix((np.concatenate([k, k, -k, -k]),
                                     (np.concatenate([ea, eb, ea, eb]), np.concatenate([eb, ea, ea, eb]))),
                                    shape=(nA, nA)).tocsc()
@@ -305,6 +306,7 @@ class ILSA:
             if neg.any():
                 lam = min(1.0, 0.5 * np.min(wC[neg] / -dwC[neg]))
             # backtracking on the residual norm
+            decreased = False
             for ls in range(8):
                 w_try = w.copy()
                 w_try[Cl] = wC + lam * dwC
@@ -312,8 +314,16 @@ class ILSA:
                 R_t, p_t, we_t, k_t = residual(w_try, pT_try)
                 res_t = rnorm(R_t)
                 if res_t < res or res_t < tol:
+                    decreased = True
                     break
                 lam *= 0.5
+            if not decreased:
+                if not fresh:          # stale chord factors: rebuild the Jacobian and retry
+                    lu = None
+                    self.stats["chord_reset"] = self.stats.get("chord_reset", 0) + 1
+                    continue
+                if res_t > 2.0 * res:  # fresh Jacobian and no descent: give up (step is halved)
+                    break
             contraction = res_t / max(res, 1e-300)
             w, pT, R, p, we, k, res = w_try, pT_try, R_t, p_t, we_t, k_t, res_t
             self.stats["newton"] += 1
