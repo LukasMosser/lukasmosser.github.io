@@ -26,7 +26,7 @@ Scripts are in `tests/`; figures are in `docs/verification/`.
 | V3 | Tip asymptote (the universal toughness–viscosity solution) | Doubling the quadrature changes it by 3.4e-4. The viscosity limit β_m holds to 10 digits. It is checked again, in the transition regime, by V2. |
 | V4 | Global energy balance | The discrete identity closes to 0.000%. The physical residual is 3.1–5.1% and decreases with h and Δt. |
 | V5 | Model-form sensitivity: E′ used in the tip asymptote near an interface | Harmonic versus arithmetic averaging changes the final dimensions by ≤ 0.9%. A sharp switch at the interface is ill-posed: the time step collapses. |
-| V5 | Initialisation (R₀ = 3.5 / 4.5 / 6 m) | 2.6% at 30 s; the effect has decayed below 0.15% by 20 min. |
+| V5 | Initialisation (R₀ = 3.5 / 4.5 / 6 m) | ≤ 2.6% at 30 s, ≤ 0.75% from 1 min, ≤ 0.13% at 20 min: the memory of the start decays. |
 | V6 | Organisers' checker plus 7 additional internal-consistency checks per snapshot | All pass. |
 | V6 | Reproducibility | Bit-identical when re-run. |
 | V7 | Newton robustness | **Defect found and fixed.** Fewer than 1 rejected step per 30 steps after the fix, against up to 1 in 3 before it. |
@@ -133,7 +133,7 @@ where G_c,L = K_Ic² / E′_L takes a different value in each layer, and ΔA_L i
   * Using the stiffness-weighted (arithmetic) mean changes the final dimensions by ≤ 0.9% (≤ 1.1% at any snapshot).
   * Using the E′ of the tip cell, or of the front point, makes the inversion of the front position ill-posed. The front flips between layers and Δt collapses at t ≈ 80 s, when the front reaches the stiff interface. The averaging is a necessary regularisation, not merely a choice.
   * This is a modelling assumption. Every planar code with a tip asymptote has to make some version of it, and it is the main model-form uncertainty specific to HFB6.
-* **Initialisation.** The radial K–M solution starts at R₀ = 4.5 m. Starting at R₀ = 3.5 m changes h_bot by 2.6% at 30 s, but by ≤ 0.12% at 20 min. __R6__
+* **Initialisation.** The radial K–M solution starts at R₀ = 4.5 m. Starting at R₀ = 3.5 m changes h_bot by 2.6% at 30 s, but by ≤ 0.12% at 20 min. Starting at R₀ = 6 m, which already reaches past both interfaces, changes h_bot by −1.1% and h_top by +1.35% at 30 s, and by ≤ 0.08% at 20 min. The 30 s snapshot therefore carries an initialisation uncertainty of about 1–2.5%.
 * **The finite-element correction is essential.** Without it, h_bot changes by −12%, h_top by +14% and L by +6%. A row-scaled homogeneous kernel is not an acceptable approximation for this contrast.
 
 ## V6 Delivered file
