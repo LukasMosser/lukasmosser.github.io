@@ -96,7 +96,25 @@ Symmetrising the operator was intended to enforce Betti reciprocity. However, re
 | Elsewhere | 0.1–0.5% |
 | Volume | 0.36% |
 
-The dynamic effect: __FE4__
+**This turned out to be the dominant numerical error in the layered case.**
+
+* *Plane strain, h = 1.25 m* (`tests/plane_strain_extrap.py`, FE ratio r = h/h_fe). The openings are compared with the converged correction, i.e. the extrapolation from r = 8 and 16. Values are max / mean over interior cells, in %.
+
+  | r = 2 | r = 4 | r = 8 | r = 16 | extrapolated from r = 2, 4 | from r = 4, 8 |
+  |---|---|---|---|---|---|
+  | 2.40 / 1.28 | 1.47 / 0.79 | 0.77 / 0.41 | 0.38 / 0.21 | 0.58 / 0.30 | 0.08 / 0.04 |
+
+  From r = 4 upwards the error halves with each doubling of r, i.e. it is first order in h_fe and largest at the stiff interface. Richardson extrapolation of the correction tables, C = 2C(h_fe/2) − C(h_fe), therefore removes most of it.
+* *3D dynamics, h = 1.25 m.* Final dimensions (h_bot, h_top, L_max) relative to r = 2:
+
+  | Correction | Final dimensions | Largest change at any snapshot |
+  |---|---|---|
+  | r = 4 | +1.1, −0.5, −0.4 % | up to +2.7% (h_bot, 1 min) |
+  | Extrapolated from r = 2, 4 | +1.75, −1.1, −0.75 % | up to +3.2% |
+
+  The shifts have the same sign and size as the h-trend of the r = 2 mesh sequence in V1. That sequence ties the FE size to h/2, so its slow, first-order "mesh" convergence is mostly this FE error, not the fracture-plane discretisation. This is consistent with V2, where the fracture-plane discretisation alone gives 0.2–0.5%.
+
+The production run therefore uses the extrapolated correction (`--fe-extrap`).
 
 ## V4 Energy balance
 
