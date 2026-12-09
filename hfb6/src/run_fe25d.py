@@ -8,16 +8,19 @@ from fe_layered import graded_axis
 H = 10.0
 LAYERS = [(-1e9, -H/2, 15e9, 0.18), (-H/2, H/2, 25e9, 0.20), (H/2, 1e9, 50e9, 0.25)]
 hfe = float(sys.argv[1]); out = sys.argv[2]
-zlo, zhi, nrec, Lx = -70.0, 60.0, 121, 400.0
+zlo, zhi, nrec, Lx, h = -70.0, 60.0, 121, 400.0, 1.0
 if len(sys.argv) > 3:
     zlo, zhi, nrec, Lx = float(sys.argv[3]), float(sys.argv[4]), int(sys.argv[5]), float(sys.argv[6])
-h = 1.0
-zc_cells = np.arange(zlo + h/2, zhi, h)
-core = np.arange(zlo - 2, zhi + 2 + hfe/2, hfe)
-if hfe == 1.0: core = core + 0.5
+if len(sys.argv) > 7:
+    h = float(sys.argv[7])
+nzc = int(round((zhi - zlo) / h))
+zc_cells = zlo + (np.arange(nzc) + 0.5) * h
+r = int(round(h / hfe))
+core = zlo + hfe * np.arange(-4 * r, nzc * r + 4 * r + 1)
+if r == 1: core = core + 0.5 * h
 zs = np.concatenate([-graded_axis(-core[::-1], hfe, 1000, 1.3)[::-1][:-len(core)], graded_axis(core, hfe, 1000, 1.3)])
 ys = graded_axis(np.arange(0, 3*hfe + hfe/2, hfe), hfe, 1000, 1.3)
-print('2D mesh', len(ys), 'x', len(zs), 'modes', int(Lx/hfe)+1, flush=True)
+print('h', h, 'cells z', nzc, '2D mesh', len(ys), 'x', len(zs), 'modes', int(Lx/hfe)+1, flush=True)
 configs = {'layered': LAYERS}
 for (a, b, E, nu) in LAYERS:
     configs[f'hom_E{E/1e9:g}_nu{nu:g}'] = [(-1e9, 1e9, E, nu)]

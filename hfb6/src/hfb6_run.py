@@ -16,19 +16,21 @@ if homog:
     E, NU = [25e9] * 3, [0.2] * 3
 KIC, MU, SIGMA, Q = 1.2e6, 1e-3, 10e6, 2e-3
 T_END = 1200.0
+T_STOP = float(sys.argv[sys.argv.index("--tend") + 1]) if "--tend" in sys.argv else T_END
 prob = Problem(E, NU, [-H / 2, H / 2], KIC, MU, SIGMA, lambda t: Q if t <= T_END else 0.0)
 
-h = 1.0
-nx, zlo, nz = 60, -70.0, 130
+h = float(sys.argv[sys.argv.index("--h") + 1]) if "--h" in sys.argv else 1.0
+nx, zlo, nz = int(round(60 / h)), -70.0, int(round(130 / h))
 mesh = Mesh(h, nx, zlo, nz)
 fe = None if homog else np.load(fe_path)
 Kmat = build_elasticity(mesh, prob, fe)
 src = np.where((mesh.I == 0) & (np.abs(mesh.Z) < h))[0]
+assert len(src) == 2
 sim = ILSA(mesh, prob, Kmat, src, cfl=0.5)
 
 # initial radial fracture inside the payzone (homogeneous payzone moduli)
 Ep2, Kp, mup = prob.Ep_layers[1], prob.Kp, prob.mup
-R0 = 4.5
+R0 = 4.5 if h <= 1.0 else 3.6 * h
 RK = lambda t: (3 / (np.sqrt(2) * np.pi)) ** 0.4 * (Ep2 * Q * t / Kp) ** 0.4
 RM = lambda t: 0.6955 * (Ep2 * Q ** 3 * t ** 4 / mup) ** (1 / 9)
 ts = np.logspace(-3, 3, 6000)
@@ -37,8 +39,8 @@ sim.init_radial(R0, t0, lambda r: np.clip(1 - (r / R0) ** 2, 0, None) ** 0.55)
 print(f"init: t0={t0:.3f}s R0={R0}m (R_K={RK(t0):.2f}, R_M={RM(t0):.2f})", flush=True)
 
 rec = Recorder(sim, "HFB6")
-hist_times = [30.0 * n for n in range(1, 41)]
-run(sim, T_END, hist_times, rec.record, dt0=0.05 * t0)
+hist_times = [30.0 * n for n in range(1, 41) if 30.0 * n <= T_STOP]
+run(sim, T_STOP, hist_times, rec.record, dt0=0.05 * t0)
 rec.save_npz(out + ".npz")
 
 meta = {

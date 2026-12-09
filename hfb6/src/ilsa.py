@@ -32,6 +32,22 @@ class Problem:
         self.Kp = 4 * SQ(2 / np.pi) * KIc
         self.mup = 12 * mu
 
+    def Ep_segment(self, za, zb):
+        """Length-weighted harmonic mean of E' over z in [za, zb] (compliance
+        average); reduces to E'(za) when za == zb."""
+        za, zb = np.broadcast_arrays(np.asarray(za, float), np.asarray(zb, float))
+        lo, hi = np.minimum(za, zb), np.maximum(za, zb)
+        L = hi - lo
+        comp = np.zeros(lo.shape)
+        edges = np.concatenate([[-np.inf], self.zif, [np.inf]])
+        for k in range(len(self.Ep_layers)):
+            seg = np.clip(np.minimum(hi, edges[k + 1]) - np.maximum(lo, edges[k]), 0, None)
+            comp += seg / self.Ep_layers[k]
+        point = L < 1e-12
+        with np.errstate(invalid="ignore", divide="ignore"):
+            out = np.where(point, self.Ep(lo), L / np.where(point, 1, comp))
+        return out
+
     def layer(self, z):
         return np.searchsorted(self.zif, z)  # 0 = lowest layer
 
@@ -110,6 +126,11 @@ def build_elasticity(mesh, prob, fe=None, verbose=True):
                     val[ok] = D[sidx[ok], ixs[rows][ok], kidx[ok]]
                     C[rows] += val
             Kmat[r] += C
+    if fe is not None:
+        # Betti reciprocity: the exact operator is symmetric for equal cell areas;
+        # average the two one-sided (row-scaled) approximations.
+        Kmat += Kmat.T
+        Kmat *= 0.5
     if verbose:
         print(f"  elasticity matrix {N}x{N} built in {time.time()-t0:.1f}s", flush=True)
     return Kmat
@@ -186,7 +207,7 @@ class ILSA:
         return np.maximum(out / h ** 2, 0.0)
 
     # --------------------------------------------------------- EHD solve
-    def solve_ehd(self, w_old, w_guess, chan, tipm, wtip, dt, Qcell, tol=1e-9, maxit=40):
+    def solve_ehd(self, w_old, w_guess, chan, tipm, wtip, dt, Qcell, tol=1e-9, maxit=60):
         """Newton solve for channel widths and tip pressures."""
         m = self.m
         h = m.h
@@ -216,64 +237,91 @@ class ILSA:
         pT = p[Tl].copy()
         mup = self.p.mup
         wscale = max(np.max(w), 1e-12)
-        for it in range(maxit):
+        ok_flag = False
+
+        def residual(w, pT):
+            p = np.empty(nA)
             p[Cl] = KCA @ w
             p[Tl] = pT
-            we = 0.5 * (w[ea] + w[eb])
-            we = np.maximum(we, 1e-4 * wscale)  # floor keeps empty tip cells solvable
+            we = np.maximum(0.5 * (w[ea] + w[eb]), 1e-4 * wscale)  # floor keeps empty tip cells solvable
             k = we ** 3 / mup  # square cells: h/h = 1
             flux = k * (p[eb] - p[ea])  # from b to a
             div = np.zeros(nA)
             np.add.at(div, ea, flux)
             np.add.at(div, eb, -flux)
             R = h ** 2 * (w - wo) / dt - div - Q
-            res = np.max(np.abs(R)) * dt / h ** 2 / (np.max(np.abs(w)) + 1e-30)
+            return R, p, we, k
+
+        def rnorm(R):
+            return np.max(np.abs(R)) * dt / h ** 2 / wscale
+
+        R, p, we, k = residual(w, pT)
+        res = rnorm(R)
+        res0 = res
+        lu, contraction = None, 1.0
+        for it in range(maxit):
             if res < tol and it > 0:
+                ok_flag = True
                 break
-            # Jacobian (sparse lubrication Laplacian times dense elasticity)
-            Ls = sp.coo_matrix((np.concatenate([k, k, -k, -k]),
-                                (np.concatenate([ea, eb, ea, eb]), np.concatenate([eb, ea, ea, eb]))),
-                               shape=(nA, nA)).tocsc()
-            J = np.empty((nA, nA))
-            J[:, Cl] = -(Ls[:, Cl] @ KCA[:, Cl])
-            J[:, Tl] = -Ls[:, Tl].toarray()
-            J[Cl, Cl] += h ** 2 / dt
-            # conductivity derivative: dk/dw = 3 we^2/(2 mup) w.r.t. both ends
-            dk = 1.5 * we ** 2 / mup
-            dp = p[eb] - p[ea]
-            v = dk * dp
-            Dm = sp.coo_matrix((np.concatenate([v, v, -v, -v]),
-                                (np.concatenate([ea, ea, eb, eb]), np.concatenate([ea, eb, ea, eb]))),
-                               shape=(nA, nA)).tocsc()
-            J[:, Cl] -= Dm[:, Cl].toarray()
-            # the channel-pressure dependence on tip widths is fixed (no column)
-            cs = 1.0 / np.maximum(np.max(np.abs(J), axis=0), 1e-300)  # column equilibration
-            dx = sla.solve(J * cs[None, :], -R, check_finite=False) * cs
-            lam = 1.0
+            # Jacobian (sparse lubrication Laplacian times dense elasticity);
+            # chord iterations reuse the LU factors while convergence is fast
+            if lu is None or contraction > 0.25:
+                Ls = sp.coo_matrix((np.concatenate([k, k, -k, -k]),
+                                    (np.concatenate([ea, eb, ea, eb]), np.concatenate([eb, ea, ea, eb]))),
+                                   shape=(nA, nA)).tocsc()
+                J = np.empty((nA, nA))
+                J[:, Cl] = -(Ls[:, Cl] @ KCA[:, Cl])
+                J[:, Tl] = -Ls[:, Tl].toarray()
+                J[Cl, Cl] += h ** 2 / dt
+                dk = 1.5 * we ** 2 / mup * (0.5 * (w[ea] + w[eb]) > 1e-4 * wscale)
+                v = dk * (p[eb] - p[ea])
+                Dm = sp.coo_matrix((np.concatenate([v, v, -v, -v]),
+                                    (np.concatenate([ea, ea, eb, eb]), np.concatenate([ea, eb, ea, eb]))),
+                                   shape=(nA, nA)).tocsc()
+                J[:, Cl] -= Dm[:, Cl].toarray()
+                cs = 1.0 / np.maximum(np.max(np.abs(J), axis=0), 1e-300)  # column equilibration
+                lu = sla.lu_factor(J * cs[None, :], check_finite=False)
+                self.stats["lu"] = self.stats.get("lu", 0) + 1
+            dx = sla.lu_solve(lu, -R, check_finite=False) * cs
             wC = w[Cl]
             dwC = dx[Cl]
-            neg = wC + dwC < 0
+            lam = 1.0
+            neg = wC + dwC <= 0
             if neg.any():
-                lam = min(1.0, 0.9 * np.min(wC[neg] / -dwC[neg]))
-            w[Cl] = wC + lam * dwC
-            pT = pT + lam * dx[Tl]
+                lam = min(1.0, 0.5 * np.min(wC[neg] / -dwC[neg]))
+            # backtracking on the residual norm
+            for ls in range(8):
+                w_try = w.copy()
+                w_try[Cl] = wC + lam * dwC
+                pT_try = pT + lam * dx[Tl]
+                R_t, p_t, we_t, k_t = residual(w_try, pT_try)
+                res_t = rnorm(R_t)
+                if res_t < res or res_t < tol:
+                    break
+                lam *= 0.5
+            contraction = res_t / max(res, 1e-300)
+            w, pT, R, p, we, k, res = w_try, pT_try, R_t, p_t, we_t, k_t, res_t
             self.stats["newton"] += 1
-        else:
-            if self.verbose:
-                print(f"    newton not converged res={res:.2e}")
+            if it >= 25 and res > 1e-3 * res0 and res > 1e-4:
+                break  # stagnating / diverging
+        if not ok_flag and res < tol:
+            ok_flag = True
+        if not ok_flag and self.verbose:
+            print(f"    newton failed res={res:.2e} (res0={res0:.2e})")
+        self.newton_ok = ok_flag
         wf = np.zeros(m.N)
         wf[A] = w
         pf = np.full(m.N, np.nan)
-        p[Cl] = KCA @ w
-        p[Tl] = pT
         pf[A] = p
         return wf, pf, res
 
     # ------------------------------------------------------- ribbon inversion
     def invert_ribbon(self, wr, s_old, dt, Ep):
-        """Solve w_asym(s, V=(s-s_old)/dt) = wr for s >= max(s_old, 0)."""
+        """Solve w_asym(s, V=(s-s_old)/dt) = wr for s >= max(s_old, 0).
+        Ep: array or callable Ep(s) (effective modulus between cell and front)."""
         Kp, mup = self.p.Kp, self.p.mup
-        f = lambda s: self.tip.width(s, np.maximum((s - s_old) / dt, 0.0), Kp, Ep, mup) - wr
+        Ef = Ep if callable(Ep) else (lambda s: Ep)
+        f = lambda s: self.tip.width(s, np.maximum((s - s_old) / dt, 0.0), Kp, Ef(s), mup) - wr
         lo = np.maximum(s_old, 1e-9)
         arrested = f(lo) >= 0
         hi = lo + self.m.h
@@ -325,11 +373,16 @@ class ILSA:
             ch, tp, rb, gx, gz = self.classify(phi)
             Vt = np.maximum((self.phi - phi) / dt, 0.0)
             wtip = np.zeros(m.N)
-            wtip[tp] = self.tip_widths(phi, tp, gx, gz, Vt[tp], self.Ep_cell[tp])
+            wtip[tp] = self.tip_widths(phi, tp, gx, gz, Vt[tp], self.Ep_front(phi, gz, tp))
+            w_guess = self._fill_guess(w_guess, phi, ch, tp, gx, gz, Vt)
             w_new, p_new, res = self.solve_ehd(self.w, w_guess, ch, tp, wtip, dt, Qcell)
+            if not self.newton_ok:
+                return False, hist + [np.inf]
             # ribbon inversion
             s_old = -self.phi[rb]
-            s_new = self.invert_ribbon(w_new[rb], s_old, dt, self.Ep_cell[rb])
+            zr, nzr = m.Z[rb], gz[rb]
+            s_new = self.invert_ribbon(w_new[rb], s_old, dt,
+                                       lambda sv: self.p.Ep_segment(zr, zr + sv * nzr))
             phi_new = signed_distance_from(m.grid(rb), m.grid(self._scatter(rb, -s_new)),
                                            m.grid(ch), h).ravel()
             dphi = np.max(np.abs(phi_new - phi)[tp | rb]) / h if (tp | rb).any() else 0
@@ -350,8 +403,11 @@ class ILSA:
         ch, tp, rb, gx, gz = self.classify(phi)
         Vt = np.maximum((self.phi - phi) / dt, 0.0)
         wtip = np.zeros(m.N)
-        wtip[tp] = self.tip_widths(phi, tp, gx, gz, Vt[tp], self.Ep_cell[tp])
-        w_new, p_new, res = self.solve_ehd(self.w, w_new, ch, tp, wtip, dt, Qcell)
+        wtip[tp] = self.tip_widths(phi, tp, gx, gz, Vt[tp], self.Ep_front(phi, gz, tp))
+        w_new, p_new, res = self.solve_ehd(self.w, self._fill_guess(w_new, phi, ch, tp, gx, gz, Vt),
+                                           ch, tp, wtip, dt, Qcell)
+        if not self.newton_ok:
+            return False, hist + [np.inf]
         # front velocity field for the next trial (extend from front cells)
         Vf = (self.phi - phi) / dt
         band = tp | rb
@@ -365,6 +421,37 @@ class ILSA:
         st["dt_min"] = min(st["dt_min"], dt)
         st["dt_max"] = max(st["dt_max"], dt)
         return True, hist
+
+    def Ep_front(self, phi, gz, mask):
+        """Plane-strain modulus at the closest front point x - phi grad(phi)
+        (layer containing the tip), for cells in mask."""
+        zc = self.m.Z[mask]
+        zf = zc - phi[mask] * gz[mask]
+        return self.p.Ep_segment(zc, zf)
+
+    STATE_KEYS = ("phi", "w", "t", "V", "p_fluid", "chan", "tipm", "rib", "Vtip")
+
+    def get_state(self):
+        st = {k: getattr(self, k) for k in self.STATE_KEYS if hasattr(self, k)}
+        st["stats"] = dict(self.stats)
+        return st
+
+    def set_state(self, st):
+        for k in self.STATE_KEYS:
+            if k in st:
+                setattr(self, k, st[k])
+        self.stats = dict(st["stats"])
+
+    def _fill_guess(self, w_guess, phi, ch, tp, gx, gz, Vt):
+        """Newly active channel cells (no width yet): start from the cell-average
+        asymptotic width at their distance from the trial front."""
+        need = ch & (w_guess <= 0)
+        if need.any():
+            w_guess = w_guess.copy()
+            Vn = np.maximum(Vt[need], 1e-12)
+            w_guess[need] = self.tip_widths(phi, need, gx, gz, Vn, self.Ep_front(phi, gz, need))
+            w_guess[need] = np.maximum(w_guess[need], 1e-3 * max(w_guess.max(), 1e-12))
+        return w_guess
 
     def _scatter(self, mask, vals):
         out = np.zeros(self.m.N)

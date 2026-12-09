@@ -131,7 +131,7 @@ def _solve_modes(ms):
     N = self.N
     n2d = self.n2d
     S = prof.shape[0]
-    Fx = np.zeros((Cw.shape[0], S, len(self.plane_nodes)))
+    Fx = np.zeros((S, Cw.shape[0], len(self.plane_nodes)))
     for m in ms:
         with_odd = 0 < m < N
         A, ne = self.mode_matrix(theta[m], with_odd)
@@ -143,5 +143,5 @@ def _solve_modes(ms):
         U = Ud.copy()
         U[free] = lu.solve(np.asarray(rhs))
         F = (A[self.plane_nodes] @ U).T  # (S, nplane)
-        Fx += Cw[:, m][:, None, None] * F[None, :, :]
+        Fx += Cw[:, m][None, :, None] * F[:, None, :]
     return Fx
