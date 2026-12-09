@@ -37,12 +37,13 @@ def Ep_of(z, lay):
 
 
 # ------------------------------------------------ (A) hybrid operator, plane strain
-def fe_theta0_table(lay, hfe):
+def fe_theta0_table(lay, hfe, far=1000.0, ratio=1.3):
+    """Mode-0 (plane-strain) FE traction table; far/ratio as in production (run_fe25d.py)."""
     r = int(round(h / hfe))
     core = za + hfe * np.arange(-6 * r, nc * r + 6 * r + 1)
-    zs = np.concatenate([-graded_axis(-core[::-1], hfe, 1000, 1.3)[::-1][:-len(core)],
-                         graded_axis(core, hfe, 1000, 1.3)])
-    ys = graded_axis(np.arange(0, 3 * hfe + hfe / 2, hfe), hfe, 1000, 1.3)
+    zs = np.concatenate([-graded_axis(-core[::-1], hfe, far, ratio)[::-1][:-len(core)],
+                         graded_axis(core, hfe, far, ratio)])
+    ys = graded_axis(np.arange(0, 3 * hfe + hfe / 2, hfe), hfe, far, ratio)
     m = ModalFE(hfe, 2 * hfe, ys, zs, lay)
     A, _ = m.mode_matrix(0.0, False)
     A = A.tocsr()

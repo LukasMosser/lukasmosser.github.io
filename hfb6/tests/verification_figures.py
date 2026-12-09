@@ -40,6 +40,35 @@ fig.tight_layout()
 fig.savefig(f"{OUT}/v1_mesh_dims.png")
 plt.close(fig)
 
+# convergence in h at fixed times: r = 2 sequence (FE size h/2), with a first-order fit to h = 0,
+# and the sequence with the Richardson-extrapolated FE correction
+ext = [(float(h), L(f"L_h{h}_ext")) for h in ["1.25", "1"]]
+ext = [(h, d) for h, d in ext if d is not None]
+hv = np.array([float(h) for h, _ in levels])
+fig, ax = plt.subplots(2, 3, figsize=(12, 6.4))
+for row, tsnap in enumerate([300.0, 1200.0]):
+    for a, (col, name) in zip(ax[row], [(1, "h_bot"), (2, "h_top"), (3, "L_max")]):
+        k = int(np.argmin(abs(fine["dims"][:, 0] - tsnap)))
+        y = np.array([d["dims"][k, col] for _, d in levels])
+        A = np.vstack([np.ones_like(hv), hv]).T
+        c0, c1 = np.linalg.lstsq(A, y, rcond=None)[0]
+        hh = np.linspace(0, 1.3, 50)
+        a.plot(hh, c0 + c1 * hh, color=S[0], lw=1, ls="--")
+        a.plot(hv, y, "o", color=S[0], ms=8, mec="white", mew=2, label="FE size h/2")
+        a.plot([0], [c0], "o", color=S[0], ms=8, mfc="white", mew=2, label="first-order fit, h → 0")
+        if ext:
+            a.plot([h for h, _ in ext], [d["dims"][k, col] for _, d in ext], "s", color=S[1], ms=8, mec="white",
+                   mew=2, label="extrapolated FE correction")
+        a.set_title(f"{name} at {tsnap / 60:.0f} min (m)", color=INK, fontsize=10, loc="left")
+        a.set_xlim(-0.05, 1.35)
+        if row == 1:
+            a.set_xlabel("cell size h (m)")
+ax[0, 0].legend(loc="best", fontsize=8)
+fig.suptitle("Fracture dimensions against cell size (layered HFB6)", x=0.01, ha="left", color=INK)
+fig.tight_layout()
+fig.savefig(f"{OUT}/v1_h_convergence.png")
+plt.close(fig)
+
 # time-step convergence
 dts = [(c, L(n)) for c, n in [("0.5", "L_h1"), ("0.25", "L_h1_cfl0.25"), ("0.125", "L_h1_cfl0.125")]]
 dts = [(c, d) for c, d in dts if d is not None]
@@ -62,7 +91,7 @@ if len(dts) >= 2:
 
 # ---------------------------------------------------------------- V2 radial reference
 ref = np.load("runs/ref/r_N400_dt0.005.npz")
-hs = [(h, L(f"H_h{h}")) for h in ["1.25", "1", "0.833"]]
+hs = [(h, L(f"H_h{h}")) for h in ["1.25", "1", "0.833", "0.625"]]
 hs = [(h, d) for h, d in hs if d is not None]
 fig, ax = plt.subplots(1, 3, figsize=(12, 3.6))
 for (h, d), c in zip(hs, S):

@@ -20,11 +20,11 @@ Scripts are in `tests/`; figures are in `docs/verification/`.
 | V1 | Mesh convergence, layered case (h = 1.25, 1, 0.833, 0.625 m) | __V1__ |
 | V1 | Time step (CFL 0.5 / 0.25 / 0.125) | At 20 min, dimensions change by ≤ 0.12%. During the first minute they change by up to 0.65%. The time step is a minor error source. |
 | V1 | Solver tolerances (front 1e-3 → 1e-4, Newton 1e-9 → 1e-11) | ≤ 0.14% at all snapshots. |
-| V2 | Homogeneous limit against an **independent axisymmetric solver** | See V2: errors at h = 1 are 0.2–0.5% at 20 min and converge with h. |
+| V2 | Homogeneous limit against an **independent axisymmetric solver** | See V2: errors at 20 min are 0.2–0.5% at h = 1 and ≤ 0.24% at h = 0.625, and converge with h. |
 | V3 | Layered elasticity operator against an **independent P2 finite-element solution** (plane strain) | The operator is as accurate as the homogeneous displacement-discontinuity discretisation. The finite-element correction is essential: without it the opening errors reach 18%. **Defect found and fixed:** the Betti symmetrisation created 4–7% errors next to the interfaces. |
 | V3 | Operator spectrum | Re(λ) > 0 and the symmetric part is positive definite. The asymmetry is 2.7% of the diagonal. |
 | V3 | Tip asymptote (the universal toughness–viscosity solution) | Doubling the quadrature changes it by 3.4e-4. The viscosity limit β_m holds to 10 digits. It is checked again, in the transition regime, by V2. |
-| V4 | Global energy balance | The discrete identity closes to 0.000%. The physical residual is 3.1–5.1% and decreases with h and Δt. |
+| V4 | Global energy balance | The discrete identity closes to 0.000%. The physical residual is 2.7–5.2%. It decreases with h and Δt, roughly linearly in h towards about 0.4%. |
 | V5 | Model-form sensitivity: E′ used in the tip asymptote near an interface | Harmonic versus arithmetic averaging changes the final dimensions by ≤ 0.9%. A sharp switch at the interface is ill-posed: the time step collapses. |
 | V5 | Initialisation (R₀ = 3.5 / 4.5 / 6 m) | ≤ 2.6% at 30 s, ≤ 0.75% from 1 min, ≤ 0.13% at 20 min: the memory of the start decays. |
 | V6 | Organisers' checker plus 7 additional internal-consistency checks per snapshot | All pass. |
@@ -57,6 +57,7 @@ The comparison uses the HFB6 injection rate, fluid and toughness with E = 25 GPa
 | 1.25 m | 1.88 / 0.79 % | 0.91 / 0.72 % | 4.7 / 3.0 % | −0.45, +0.35, +0.84 % |
 | 1 m | 0.57 / 0.55 % | 0.72 / 0.40 % | 3.0 / 2.1 % | +0.21, +0.18, +0.51 % |
 | 0.833 m | 0.73 / 0.41 % | 0.52 / 0.29 % | 4.4 / 1.4 % | +0.18, +0.08, +0.32 % |
+| 0.625 m | 0.35 / 0.33 % | 0.16 / 0.16 % | 2.1 / 1.0 % | +0.24, −0.04, +0.09 % |
 
 ![radial](docs/verification/v2_radial.png)
 
@@ -116,6 +117,16 @@ Symmetrising the operator was intended to enforce Betti reciprocity. However, re
 
 The production run therefore uses the extrapolated correction (`--fe-extrap`).
 
+**Finite-element truncation.** Three other parameters of the FE model were checked and are negligible:
+
+| Parameter (production value) | Variation | Effect |
+|---|---|---|
+| Mesh grading ratio away from the crack plane (1.3) | 1.15, 1.07 | ≤ 0.08% in opening (`tests/fe_grading_check.py`, plane strain, h = 1.25, r = 4) |
+| Distance of the clamped far boundary (1000 m) | 500, 2000, 4000 m | ≤ 0.008% in opening (same test) |
+| Period of the cosine/sine expansion in x (Lx = 400 m) | 200, 800 m | 5e-8 of the kernel (3D tables, h = 2, h_fe = 1) |
+
+The truncation largely cancels because T_layered and T_homogeneous are computed on the same mesh.
+
 ## V4 Energy balance
 
 `src/energy.py` accumulates every term of the net-pressure energy identity at each step:
@@ -139,9 +150,11 @@ where G_c,L = K_Ic² / E′_L takes a different value in each layer, and ΔA_L i
 | 1.25 m | 5.1% | 1.25 m | 4.5% |
 | 1 m | 4.2% | 1 m | 3.6% |
 | 0.833 m | 3.5% | 0.833 m | 3.1% |
+| 0.625 m | 2.7% | | |
 | 1 m, CFL 0.25 | 3.5% | | |
+| 1.25 m, extrapolated FE correction | 5.2% | | |
 
-  It decreases with h and Δt, as expected. At late times the partition is about 31% elastic, 39% fracture energy and 26% viscous. This is consistent with K_m ≈ 2.4, the toughness–viscosity transition.
+  It decreases with h and Δt, as expected; a linear fit in h extrapolates to about 0.4% at h = 0. The extrapolated FE correction leaves it unchanged (5.2% against 5.1% at h = 1.25), so the residual measures the fracture-plane discretisation, not the layering correction. At late times the partition is about 31% elastic, 39% fracture energy and 26% viscous. This is consistent with K_m ≈ 2.4, the toughness–viscosity transition.
 
 ## V5 Model-form and numerical sensitivities
 
