@@ -215,7 +215,7 @@ The fix: refactor the Jacobian when the factors are stale; with a fresh Jacobian
 
 ## Results and uncertainty
 
-**Delivered file:** the h = 0.625 m run with FE size 0.3125 m (`results/hfb6_h0.625.json`). Over all recorded times it is the run closest to the converged limit: rms deviation 2.1 / 2.5 / 1.6% (h_bot / h_top / L_max), against 2.3 / 2.9 / 1.9% for the h = 1 m run with the extrapolated correction. It passes the organisers' checker (0 issues, efficiency 1) and all checks in V6.
+**Delivered file:** the h = 0.625 m run with FE size 0.3125 m (`results/HFB6.JSON`). Over all recorded times it is the run closest to the converged limit: rms deviation 2.1 / 2.5 / 1.6% (h_bot / h_top / L_max), against 2.3 / 2.9 / 1.9% for the h = 1 m run with the extrapolated correction. It passes the organisers' checker (0 issues, efficiency 1) and all checks in V6.
 
 **Fracture dimensions** (m) at the output times. The columns are:
 * *file:* the value in the delivered file.

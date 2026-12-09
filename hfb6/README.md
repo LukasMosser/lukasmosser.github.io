@@ -22,7 +22,7 @@ pypardiso/SuperLU and contourpy are used, as supporting libraries.
 
 ## Result and verification
 
-The submitted result is `results/hfb6_h0.625.json` (h = 0.625 m, FE size 0.3125 m). It passes the organisers' checker. The full verification is in **[VERIFICATION.md](VERIFICATION.md)**: an independent axisymmetric reference, an independent finite-element check of the layered operator, mesh, time-step and tolerance convergence, an energy audit, model-form sensitivities and output-consistency checks.
+The submitted result is `results/HFB6.JSON` (h = 0.625 m, FE size 0.3125 m). It passes the organisers' checker. The full verification is in **[VERIFICATION.md](VERIFICATION.md)**: an independent axisymmetric reference, an independent finite-element check of the layered operator, mesh, time-step and tolerance convergence, an energy audit, model-form sensitivities and output-consistency checks.
 
 Converged fracture dimensions at 20 min (h → 0 limit) are h_bot ≈ 43.8 m, h_top ≈ 36.2 m and L_max ≈ 40.1 m, each to about ±1%. The submitted file is within −1.7 / +2.3 / +0.7% of these values.
 
