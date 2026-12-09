@@ -32,6 +32,20 @@ class Problem:
         self.Kp = 4 * SQ(2 / np.pi) * KIc
         self.mup = 12 * mu
 
+    def Ep_segment_arith(self, za, zb):
+        """Length-weighted arithmetic mean of E' over [za, zb] (stiffness average);
+        used only as a model-form sensitivity alternative to Ep_segment."""
+        za, zb = np.broadcast_arrays(np.asarray(za, float), np.asarray(zb, float))
+        lo, hi = np.minimum(za, zb), np.maximum(za, zb)
+        L = hi - lo
+        acc = np.zeros(lo.shape)
+        edges = np.concatenate([[-np.inf], self.zif, [np.inf]])
+        for k in range(len(self.Ep_layers)):
+            acc += np.clip(np.minimum(hi, edges[k + 1]) - np.maximum(lo, edges[k]), 0, None) * self.Ep_layers[k]
+        point = L < 1e-12
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.where(point, self.Ep(lo), acc / np.where(point, 1, L))
+
     def Ep_segment(self, za, zb):
         """Length-weighted harmonic mean of E' over z in [za, zb] (compliance
         average); reduces to E'(za) when za == zb."""
@@ -458,6 +472,8 @@ class ILSA:
             return self.p.Ep(zc)
         if self.ep_mode == "front":
             return self.p.Ep(zf)
+        if self.ep_mode == "arith":
+            return self.p.Ep_segment_arith(zc, zf)
         return self.p.Ep_segment(zc, zf)
 
     def _ep_ribbon(self, zr, nzr):
@@ -465,6 +481,8 @@ class ILSA:
             return lambda sv: self.p.Ep(zr)
         if self.ep_mode == "front":
             return lambda sv: self.p.Ep(zr + sv * nzr)
+        if self.ep_mode == "arith":
+            return lambda sv: self.p.Ep_segment_arith(zr, zr + sv * nzr)
         return lambda sv: self.p.Ep_segment(zr, zr + sv * nzr)
 
     STATE_KEYS = ("phi", "w", "t", "V", "p_fluid", "chan", "tipm", "rib", "Vtip")

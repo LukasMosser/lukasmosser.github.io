@@ -28,6 +28,8 @@ def run(sim, t_end, out_times=(), callback=None, dt0=None, dt_grow=1.5, verbose=
         while not ok:
             sim.stats["rejected"] += 1
             dt *= 0.5
+            if dt < 1e-6 * max(sim.t, 1.0):
+                raise RuntimeError(f"time step collapsed at t={sim.t:.4f} s (dt={dt:.2e})")
             hit = False
             ok, hist = sim.step(dt)
         dt_prev = dt
